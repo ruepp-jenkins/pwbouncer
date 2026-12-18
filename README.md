@@ -92,3 +92,11 @@ Run `go test ./...` and `go build .` with Go 1.25 or newer. The Dockerfile suppo
 The pipeline builds and tests natively on the Jenkins agents `docker` (AMD64) and `oracle_docker` (ARM64). After both builds succeed, it publishes a shared multi-architecture manifest to `ruepp/pwbouncer`. The `main` and `master` branches receive a date tag and `latest`. Other branches receive `<branch>-<date>`.
 
 The existing Jenkins settings `DOCKER_USERNAME`, the `DOCKER_API_PASSWORD` credential, and `DISCORD_WEBHOOK` are used. Docker Hub credentials are kept in a temporary Docker configuration outside the workspace for each build step and removed when the step exits. JUnit reports are archived for each architecture. The base images `golang:1-alpine` and `alpine:3` use floating major-version tags. URLTrigger checks their digests every five minutes and starts a new build when they change.
+
+## License
+
+Pwbouncer is licensed under the [MIT License](LICENSE).
+
+**Use at your own risk.** This software is provided as is, without warranties. The MIT License contains the applicable disclaimer of warranty and liability, subject to mandatory law.
+
+The Docker image includes the project license and the license and patent notices for the Go standard library and linked Go modules under `/usr/share/licenses/pwbouncer/`.
