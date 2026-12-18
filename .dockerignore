@@ -1,0 +1,7 @@
+.git
+.env
+pwbouncer
+
+test-results/
+digest-*.txt
+build-metadata-*.json
