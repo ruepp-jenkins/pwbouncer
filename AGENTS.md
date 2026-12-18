@@ -6,7 +6,7 @@ Use English for repository documentation, identifiers, code comments, configurat
 
 ## Project Structure & Module Organization
 
-Pwbouncer is a Go 1.25+ password-protected reverse proxy with an embedded HTML login page. The root Go module uses the standard library for application code.
+Pwbouncer is a Go 1.25+ password-protected reverse proxy with an embedded HTML login page. The Go module uses the standard library and `golang.org/x/term` for interactive password entry.
 
 - `main.go` handles environment configuration, sessions, authentication routes, and proxying.
 - `passwords.go` implements password hashing and verification. `network.go` handles trusted proxies, rate limits, and connection deadlines. `language.go` defines localized interface text and language selection.

@@ -1,6 +1,6 @@
 FROM golang:1-alpine AS source
 WORKDIR /src
-COPY go.mod main.go passwords.go network.go language.go login.html ./
+COPY go.mod go.sum main.go passwords.go network.go language.go login.html ./
 
 FROM source AS tests
 RUN go install gotest.tools/gotestsum@v1.13.0

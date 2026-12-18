@@ -23,22 +23,27 @@ Outside Coolify, run `cp .env.example .env`, edit the values, and start the serv
 
 ## Generate password hashes
 
-Pwbouncer uses PBKDF2-HMAC-SHA256 with 600,000 iterations and a random salt for each password. For each valid password, run the following Bash commands. Password input is hidden.
+Pwbouncer uses PBKDF2-HMAC-SHA256 with 600,000 iterations and a random salt for each password. Run the interactive hash generator from a terminal:
 
 ```bash
-read -r -s -p 'Password: ' pwbouncer_password
-printf '\n'
-printf '%s' "$pwbouncer_password" | docker run --rm -i --read-only ruepp/pwbouncer:latest hash-password
-unset pwbouncer_password
+docker run --rm -it --read-only ruepp/pwbouncer:latest hash-password
 ```
 
-Copy the generated hash and repeat these steps for additional passwords. Once the image is published, the command also works directly on the Coolify host. For a local development build, use `pwbouncer:local` instead, or generate the hash with `go run . hash-password` using the same standard input.
+Enter each password when prompted (input is hidden). Press Enter without typing a password to finish. The final output line is the complete JSON array, ready to paste into `PASSWORD_HASHES` in Coolify. Enter at least one password before finishing.
 
-Enter all complete hashes as a JSON array in `PASSWORD_HASHES`. The following values are placeholders.
+For example, the following illustrates the output format with placeholder hashes:
+
+```json
+["pbkdf2-sha256:600000:<salt1>:<hash1>","pbkdf2-sha256:600000:<salt2>:<hash2>"]
+```
+
+For a `.env` file, assign the output array to `PASSWORD_HASHES` inside single quotes:
 
 ```dotenv
 PASSWORD_HASHES='["pbkdf2-sha256:600000:<salt1>:<hash1>","pbkdf2-sha256:600000:<salt2>:<hash2>"]'
 ```
+
+For a local development build, substitute `pwbouncer:local` for the published image. The non-interactive `hash-password` command also accepts a single password from standard input and writes its individual hash for existing scripts.
 
 In Coolify's individual environment variable field, enter the JSON array without the surrounding single quotes. The hashes contain no dollar signs and require no Compose escaping. When migrating from an older installation, replace `PASSWORDS` with `PASSWORD_HASHES` and generate new hashes. Existing sessions will become invalid.
 

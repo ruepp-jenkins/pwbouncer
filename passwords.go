@@ -6,9 +6,15 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/term"
 )
 
 const passwordIterations = 600000
@@ -81,4 +87,58 @@ func hashPasswordFromStdin(input io.Reader, output io.Writer) error {
 	}
 	_, err = fmt.Fprintln(output, hash)
 	return err
+}
+
+// collectPasswordHashes returns a complete JSON-ready list. An empty password
+// finishes the interactive session without adding an entry.
+func collectPasswordHashes(readPassword func(string) (string, error)) ([]string, error) {
+	hashes := make([]string, 0)
+	for {
+		password, err := readPassword(fmt.Sprintf("Password %d (empty to finish): ", len(hashes)+1))
+		if errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("password input cancelled")
+		}
+		if err != nil && !errors.Is(err, term.ErrPasteIndicator) {
+			return nil, err
+		}
+		if password == "" {
+			return hashes, nil
+		}
+		// The terminal line editor caps input at 4096 runes. Reject a full
+		// buffer to avoid hashing a potentially truncated password.
+		if utf8.RuneCountInString(password) >= 4096 {
+			return nil, fmt.Errorf("password is too long for interactive input")
+		}
+		hash, err := generatePasswordHash(password)
+		if err != nil {
+			return nil, err
+		}
+		hashes = append(hashes, hash)
+	}
+}
+
+func readInteractivePasswordHashes(input *os.File, prompt io.Writer) ([]string, error) {
+	fd := int(input.Fd())
+	state, err := term.MakeRaw(fd)
+	if err != nil {
+		return nil, err
+	}
+	defer term.Restore(fd, state)
+	terminal := term.NewTerminal(struct {
+		io.Reader
+		io.Writer
+	}{input, prompt}, "")
+	return collectPasswordHashes(terminal.ReadPassword)
+}
+
+func hashPasswordCommand(input *os.File, output, prompt io.Writer) error {
+	if !term.IsTerminal(int(input.Fd())) {
+		return hashPasswordFromStdin(input, output)
+	}
+	hashes, err := readInteractivePasswordHashes(input, prompt)
+	if err != nil {
+		return err
+	}
+	// The terminal has been restored before writing the paste-ready JSON.
+	return json.NewEncoder(output).Encode(hashes)
 }

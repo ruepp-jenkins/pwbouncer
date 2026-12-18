@@ -430,7 +430,7 @@ func main() {
 		if len(os.Args) != 2 || os.Args[1] != "hash-password" {
 			log.Fatal("usage: pwbouncer [hash-password]")
 		}
-		if err := hashPasswordFromStdin(os.Stdin, os.Stdout); err != nil {
+		if err := hashPasswordCommand(os.Stdin, os.Stdout, os.Stderr); err != nil {
 			log.Fatal(err)
 		}
 		return

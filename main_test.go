@@ -139,3 +139,29 @@ func TestPasswordHashes(t *testing.T) {
 		t.Fatal("generated CLI hash invalid")
 	}
 }
+
+func TestCollectPasswordHashes(t *testing.T) {
+	passwords := []string{"family secret", "friend:$ secret with spaces", ""}
+	index := 0
+	hashes, err := collectPasswordHashes(func(prompt string) (string, error) {
+		if !strings.Contains(prompt, "empty to finish") || index >= len(passwords) {
+			t.Fatalf("unexpected prompt: %q", prompt)
+		}
+		password := passwords[index]
+		index++
+		return password, nil
+	})
+	if err != nil || len(hashes) != 2 || index != len(passwords) {
+		t.Fatalf("expected two hashes after three prompts, got %d: %v", len(hashes), err)
+	}
+	for i, hash := range hashes {
+		parsed, err := parsePasswordHash(hash)
+		if err != nil || !verifyPasswords(passwords[i], []passwordHash{parsed}) {
+			t.Fatalf("hash %d does not match the entered password: %v", i, err)
+		}
+	}
+	empty, err := collectPasswordHashes(func(string) (string, error) { return "", nil })
+	if err != nil || empty == nil || len(empty) != 0 {
+		t.Fatalf("empty input must produce an empty JSON array: %v", err)
+	}
+}
