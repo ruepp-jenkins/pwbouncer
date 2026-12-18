@@ -1,10 +1,10 @@
 FROM golang:1-alpine AS source
 WORKDIR /src
-COPY go.mod main.go passwords.go login.html ./
+COPY go.mod main.go passwords.go network.go login.html ./
 
 FROM source AS tests
 RUN go install gotest.tools/gotestsum@v1.13.0
-COPY main_test.go ./
+COPY main_test.go security_test.go ./
 RUN mkdir /test-results && \
     (gotestsum --junitfile /test-results/go.junit.xml -- -count=1 ./...; \
     echo "$?" > /test-results/exit-code)

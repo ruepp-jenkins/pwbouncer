@@ -1,8 +1,6 @@
 #!/bin/bash
 set -euo pipefail
 
-: "${DOCKER_USERNAME:?DOCKER_USERNAME is not set}"
-: "${DOCKER_API_PASSWORD:?DOCKER_API_PASSWORD is not set (the Jenkinsfile binds it with withCredentials)}"
 echo "Creating the multi-architecture manifest"
 
 # Joins the per-architecture images the build agents pushed into one manifest list, so a single tag
@@ -20,10 +18,9 @@ echo "Creating the multi-architecture manifest"
 
 : "${MANIFEST_ARCHS:?MANIFEST_ARCHS is not set, e.g. 'amd64 arm64'}"
 
-# This agent writes a manifest and nothing else: no builder, no QEMU, no build cache, so
-# scripts/docker_initialize.sh would be almost entirely wasted work here. Logging in is the one
-# thing it shares, and repeating that single line is cheaper than the rest of it.
-echo "${DOCKER_API_PASSWORD}" | docker login --username "${DOCKER_USERNAME}" --password-stdin
+# Authenticate with the same temporary Docker configuration as the build.
+# shellcheck source=scripts/docker_credentials.sh
+. "$(dirname "$0")/docker_credentials.sh"
 
 # One file per architecture, written by scripts/start.sh on the agent that built it and carried here
 # by the Jenkinsfile's stash. Missing means that agent never finished, and joining what is left would

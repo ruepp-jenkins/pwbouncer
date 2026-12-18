@@ -5,7 +5,7 @@ services:
     pull_policy: always
     read_only: true
     expose:
-      - "8080"
+      - "${PORT:-8080}"
     environment:
       PASSWORD_HASHES: ${PASSWORD_HASHES:?Set PASSWORD_HASHES}
       UPSTREAM_URL: ${UPSTREAM_URL:?Set UPSTREAM_URL}
@@ -14,10 +14,12 @@ services:
       TITLE_IMAGE: ${TITLE_IMAGE:-}
       SESSION_TTL: ${SESSION_TTL:-720h}
       SESSION_SECRET: ${SESSION_SECRET:-}
+      UPSTREAM_HEADER_TIMEOUT: ${UPSTREAM_HEADER_TIMEOUT:-30s}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       LANGUAGE: ${LANGUAGE:-auto}
-      PORT: "8080"
+      PORT: "${PORT:-8080}"
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/_pwbouncer/healthz"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:${PORT:-8080}/_pwbouncer/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3

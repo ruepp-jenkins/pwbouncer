@@ -1,23 +1,27 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"os"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -26,13 +30,18 @@ var loginHTML string
 var page = template.Must(template.New("login").Parse(loginHTML))
 
 const prefix = "/_pwbouncer/"
+const protectedCacheControl = "private, no-store"
+const loginReadTimeout = 10 * time.Second
+const maxNextBytes = 16 * 1024
+const maxLoginBodyBytes = 128 * 1024
 
 type config struct {
 	upstream, public             *url.URL
 	passwords                    []passwordHash
+	trustedProxies               []netip.Prefix
 	key                          []byte
 	title, image, language, port string
-	ttl                          time.Duration
+	ttl, upstreamHeaderTimeout   time.Duration
 }
 
 func env(name, fallback string) string {
@@ -46,8 +55,39 @@ func origin(name string) (*url.URL, error) {
 	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery {
 		return nil, fmt.Errorf("%s must be an HTTP(S) origin", name)
 	}
-	u.Path = ""
+	if err := normalizeHost(u); err != nil {
+		return nil, fmt.Errorf("invalid %s: %w", name, err)
+	}
+	u.Path, u.RawPath = "", ""
 	return u, nil
+}
+
+func normalizeHost(u *url.URL) error {
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if strings.HasSuffix(u.Host, ":") {
+		return fmt.Errorf("invalid port")
+	}
+	if port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return fmt.Errorf("invalid port")
+		}
+		port = strconv.Itoa(n)
+		if u.Scheme == "https" && port == "443" || u.Scheme == "http" && port == "80" {
+			port = ""
+		}
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		host = addr.String()
+	}
+	u.Host = host
+	if port != "" {
+		u.Host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		u.Host = "[" + host + "]"
+	}
+	return nil
 }
 func load() (config, error) {
 	var c config
@@ -73,6 +113,17 @@ func load() (config, error) {
 		}
 		c.passwords = append(c.passwords, p)
 	}
+	c.ttl, err = time.ParseDuration(env("SESSION_TTL", "720h"))
+	if err != nil || c.ttl < time.Second {
+		return c, fmt.Errorf("invalid SESSION_TTL")
+	}
+	c.upstreamHeaderTimeout, err = time.ParseDuration(env("UPSTREAM_HEADER_TIMEOUT", "30s"))
+	if err != nil || c.upstreamHeaderTimeout <= 0 {
+		return c, fmt.Errorf("invalid UPSTREAM_HEADER_TIMEOUT")
+	}
+	if c.trustedProxies, err = parseTrustedProxies(os.Getenv("TRUSTED_PROXIES")); err != nil {
+		return c, err
+	}
 	secret := []byte(os.Getenv("SESSION_SECRET"))
 	if len(secret) == 0 {
 		secret = make([]byte, 32)
@@ -87,12 +138,8 @@ func load() (config, error) {
 		mac.Write(p.salt)
 		mac.Write(p.digest)
 	}
-	mac.Write([]byte(c.public.String()))
+	mac.Write([]byte("pwbouncer/session/v2\x00" + c.ttl.String() + "\x00" + c.public.String()))
 	c.key = mac.Sum(nil)
-	c.ttl, err = time.ParseDuration(env("SESSION_TTL", "720h"))
-	if err != nil || c.ttl < time.Second {
-		return c, fmt.Errorf("invalid SESSION_TTL")
-	}
 	c.title = env("TITLE", "Geschützter Bereich")
 	c.image = os.Getenv("TITLE_IMAGE")
 	c.language = env("LANGUAGE", "auto")
@@ -122,17 +169,23 @@ func (c config) signature(s string) string {
 	m.Write([]byte(s))
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 }
-func (c config) valid(r *http.Request) bool {
+func (c config) sessionExpiry(r *http.Request) time.Time {
 	cookie, err := r.Cookie(c.cookieName())
 	if err != nil {
-		return false
+		return time.Time{}
 	}
-	parts := strings.Split(cookie.Value, ".")
-	if len(parts) != 3 {
-		return false
+	parts := strings.SplitN(cookie.Value, ".", 3)
+	if len(parts) != 3 || len(parts[1]) != 32 {
+		return time.Time{}
 	}
 	expiry, err := strconv.ParseInt(parts[0], 10, 64)
-	return err == nil && expiry > time.Now().Unix() && hmac.Equal([]byte(parts[2]), []byte(c.signature(parts[0]+"."+parts[1])))
+	if err != nil || expiry <= time.Now().Unix() || !hmac.Equal([]byte(parts[2]), []byte(c.signature(parts[0]+"."+parts[1]))) {
+		return time.Time{}
+	}
+	return time.Unix(expiry, 0)
+}
+func (c config) sessionCookie() *http.Cookie {
+	return &http.Cookie{Name: c.cookieName(), Path: "/", HttpOnly: true, Secure: c.public.Scheme == "https", SameSite: http.SameSiteLaxMode}
 }
 func (c config) issue(w http.ResponseWriter) error {
 	nonce := make([]byte, 24)
@@ -141,44 +194,34 @@ func (c config) issue(w http.ResponseWriter) error {
 	}
 	expiry := time.Now().Add(c.ttl)
 	payload := strconv.FormatInt(expiry.Unix(), 10) + "." + base64.RawURLEncoding.EncodeToString(nonce)
-	http.SetCookie(w, &http.Cookie{Name: c.cookieName(), Value: payload + "." + c.signature(payload), Path: "/", Expires: expiry, MaxAge: int(c.ttl.Seconds()), HttpOnly: true, Secure: c.public.Scheme == "https", SameSite: http.SameSiteLaxMode})
+	cookie := c.sessionCookie()
+	cookie.Value = payload + "." + c.signature(payload)
+	cookie.Expires = expiry
+	cookie.MaxAge = int(c.ttl.Seconds())
+	http.SetCookie(w, cookie)
 	return nil
 }
 func safeNext(s string) string {
 	u, e := url.ParseRequestURI(s)
-	if e != nil || u.IsAbs() || !strings.HasPrefix(s, "/") || strings.HasPrefix(u.Path, "//") || strings.ContainsAny(u.Path, "\\\r\n\t") || strings.HasPrefix(u.Path, prefix) {
+	if e != nil || len(s) > maxNextBytes || u.IsAbs() || !strings.HasPrefix(s, "/") || strings.HasPrefix(u.Path, "//") || strings.ContainsAny(u.Path, "\\\r\n\t") || strings.HasPrefix(path.Clean(u.Path)+"/", prefix) {
 		return "/"
 	}
-	return s
+	return u.RequestURI()
 }
 func reservedCookie(name string) bool { return name == "pwbouncer" || name == "__Host-pwbouncer" }
 
-type limiter struct {
-	mu     sync.Mutex
-	tokens float64
-	last   time.Time
+func redirect(w http.ResponseWriter, target string) {
+	w.Header().Set("Location", target)
+	w.WriteHeader(http.StatusSeeOther)
 }
 
-func (l *limiter) allow() bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := time.Now()
-	l.tokens = min(10, l.tokens+now.Sub(l.last).Seconds()/6)
-	l.last = now
-	if l.tokens < 1 {
-		return false
-	}
-	l.tokens--
-	return true
-}
 func handler(c config) http.Handler {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
+	transport.ResponseHeaderTimeout = c.upstreamHeaderTimeout
 	proxy := &httputil.ReverseProxy{Transport: transport, Rewrite: func(p *httputil.ProxyRequest) {
 		p.SetURL(c.upstream)
-		p.SetXForwarded()
-		p.Out.Header.Set("X-Forwarded-Host", c.public.Host)
-		p.Out.Header.Set("X-Forwarded-Proto", c.public.Scheme)
+		c.setProxyHeaders(p.Out.Header, p.In)
 		p.Out.Header.Del("Cookie")
 		for _, cookie := range p.In.Cookies() {
 			if !reservedCookie(cookie.Name) {
@@ -186,6 +229,10 @@ func handler(c config) http.Handler {
 			}
 		}
 	}, ModifyResponse: func(r *http.Response) error {
+		r.Header.Set("Cache-Control", protectedCacheControl)
+		for _, name := range []string{"Expires", "Surrogate-Control", "CDN-Cache-Control", "Cloudflare-CDN-Cache-Control", "X-Accel-Expires"} {
+			r.Header.Del(name)
+		}
 		cookies := r.Header.Values("Set-Cookie")
 		r.Header.Del("Set-Cookie")
 		for _, raw := range cookies {
@@ -194,14 +241,24 @@ func handler(c config) http.Handler {
 				r.Header.Add("Set-Cookie", raw)
 			}
 		}
-		if loc, e := url.Parse(r.Header.Get("Location")); e == nil && strings.EqualFold(loc.Host, c.upstream.Host) {
-			loc.Host = c.public.Host
-			loc.Scheme = c.public.Scheme
-			r.Header.Set("Location", loc.String())
+		if loc, err := url.Parse(r.Header.Get("Location")); err == nil && loc.Host != "" && loc.User == nil {
+			origin := *loc
+			if origin.Scheme == "" {
+				origin.Scheme = c.upstream.Scheme
+			}
+			if normalizeHost(&origin) == nil && origin.Host == c.upstream.Host {
+				loc.Host = c.public.Host
+				loc.Scheme = c.public.Scheme
+				r.Header.Set("Location", loc.String())
+			}
 		}
 		return nil
-	}, ErrorHandler: func(w http.ResponseWriter, r *http.Request, e error) { http.Error(w, "Upstream unavailable", 502) }}
-	limit := limiter{tokens: 10, last: time.Now()}
+	}, ErrorHandler: func(w http.ResponseWriter, r *http.Request, e error) {
+		w.Header().Set("Cache-Control", protectedCacheControl)
+		http.Error(w, "Upstream unavailable", http.StatusBadGateway)
+	}}
+	limit := loginLimiter{clients: make(map[netip.Addr]tokenBucket)}
+	passwordChecks := make(chan struct{}, 4)
 	render := func(w http.ResponseWriter, r *http.Request, next, problem string, status int) {
 		lang := c.language
 		if lang == "auto" {
@@ -210,7 +267,6 @@ func handler(c config) http.Handler {
 				lang = "de"
 			}
 		}
-		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 		w.Header().Set("Referrer-Policy", "no-referrer")
@@ -218,9 +274,16 @@ func handler(c config) http.Handler {
 		_ = page.Execute(w, struct {
 			Title, Lang, Next, Problem string
 			Image                      template.URL
-		}{c.title, lang, next, problem, template.URL(c.image)})
+			Logout                     bool
+		}{c.title, lang, next, problem, template.URL(c.image), r.URL.Path == prefix+"logout"})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rc := http.NewResponseController(w)
+		// Bound reads and writes for public endpoints, including unread bodies on
+		// rejected requests. Authenticated requests get the session deadline below.
+		_ = rc.SetReadDeadline(time.Now().Add(loginReadTimeout))
+		_ = rc.SetWriteDeadline(time.Now().Add(2 * loginReadTimeout))
+		w.Header().Set("Cache-Control", "no-store")
 		if r.Method == http.MethodConnect || r.URL.IsAbs() || strings.HasPrefix(r.URL.Path, "//") {
 			http.Error(w, "Invalid request", 400)
 			return
@@ -229,47 +292,91 @@ func handler(c config) http.Handler {
 			w.Write([]byte("ok"))
 			return
 		}
-		if r.URL.Path == prefix+"login" && r.Method == "POST" {
+		if r.URL.Path == prefix+"logout" {
+			switch r.Method {
+			case http.MethodGet, http.MethodHead:
+				render(w, r, "", "", http.StatusOK)
+			case http.MethodPost:
+				if r.Header.Get("Origin") != c.public.String() {
+					http.Error(w, "Invalid origin", http.StatusForbidden)
+					return
+				}
+				cookie := c.sessionCookie()
+				cookie.MaxAge = -1
+				cookie.Expires = time.Unix(1, 0)
+				http.SetCookie(w, cookie)
+				redirect(w, "/")
+			default:
+				w.Header().Set("Allow", "GET, HEAD, POST")
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			}
+			return
+		}
+		if r.URL.Path == prefix+"login" && r.Method == http.MethodPost {
 			if r.Header.Get("Origin") != c.public.String() {
-				http.Error(w, "Invalid origin", 403)
+				http.Error(w, "Invalid origin", http.StatusForbidden)
 				return
 			}
-			r.Body = http.MaxBytesReader(w, r.Body, 16384)
-			if r.ParseForm() != nil {
-				http.Error(w, "Invalid form", 400)
+			r.Body = http.MaxBytesReader(w, r.Body, maxLoginBodyBytes)
+			err := r.ParseForm()
+			if err != nil {
+				var timeout net.Error
+				if errors.As(err, &timeout) && timeout.Timeout() {
+					w.Header().Set("Connection", "close")
+					http.Error(w, "Login request timed out", http.StatusRequestTimeout)
+					return
+				}
+				http.Error(w, "Invalid form", http.StatusBadRequest)
 				return
 			}
 			next := safeNext(r.PostForm.Get("next"))
-			if !limit.allow() {
-				w.Header().Set("Retry-After", "6")
-				render(w, r, next, "rate", 429)
+			password := r.PostForm.Get("password")
+			if len(password) == 0 || len(password) > maxPasswordBytes {
+				render(w, r, next, "password", http.StatusUnauthorized)
 				return
 			}
-			if !verifyPasswords(r.PostForm.Get("password"), c.passwords) {
-				render(w, r, next, "password", 401)
+			if !limit.allow(c.clientIP(r), time.Now()) {
+				w.Header().Set("Retry-After", "6")
+				render(w, r, next, "rate", http.StatusTooManyRequests)
+				return
+			}
+			select {
+			case passwordChecks <- struct{}{}:
+			default:
+				w.Header().Set("Retry-After", "1")
+				render(w, r, next, "rate", http.StatusTooManyRequests)
+				return
+			}
+			matched := verifyPasswords(password, c.passwords)
+			<-passwordChecks
+			if !matched {
+				render(w, r, next, "password", http.StatusUnauthorized)
 				return
 			}
 			if c.issue(w) != nil {
-				http.Error(w, "Session unavailable", 500)
+				http.Error(w, "Session unavailable", http.StatusInternalServerError)
 				return
 			}
-			w.Header().Set("Cache-Control", "no-store")
-			http.Redirect(w, r, next, http.StatusSeeOther)
+			redirect(w, next)
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, prefix) {
 			http.NotFound(w, r)
 			return
 		}
-		if c.valid(r) {
-			proxy.ServeHTTP(w, r)
+		if expiry := c.sessionExpiry(r); !expiry.IsZero() {
+			ctx, cancel := context.WithDeadline(r.Context(), expiry)
+			defer cancel()
+			w.Header().Del("Cache-Control")
+			_ = rc.SetReadDeadline(expiry)
+			_ = rc.SetWriteDeadline(expiry)
+			proxy.ServeHTTP(sessionWriter{ResponseWriter: w, expiry: expiry}, r.WithContext(ctx))
 			return
 		}
 		if r.Method == "GET" || r.Method == "HEAD" {
 			render(w, r, safeNext(r.URL.RequestURI()), "", 401)
 			return
 		}
-		w.Header().Set("Cache-Control", "no-store")
 		http.Error(w, "Authentication required", 401)
 	})
 }

@@ -13,10 +13,11 @@ Kleiner Passwort-Reverse-Proxy für private Webdienste. Ein Container, keine Dat
 
 1. Erstelle einen Service vom Typ Docker Compose Empty und füge den Inhalt von `compose.yml` ein. Alternativ verwende das Git-Repository mit der Compose-Datei.
 2. Übertrage die Variablen aus `.env.example` in die Environment Variables von Coolify. Setze `PASSWORD_HASHES`, `UPSTREAM_URL` und `PUBLIC_URL` auf deine eigenen Werte.
-3. Setze die Domain des Services auf deine HTTPS-Adresse mit internem Port 8080, beispielsweise `https://service.example.com:8080`. `PUBLIC_URL` bleibt dabei die öffentliche URL ohne internen Port (`https://service.example.com`).
-4. Sorge dafür, dass der Zieldienst aus dem Container erreichbar ist, etwa über ein gemeinsames Docker-Netzwerk oder eine interne Netzwerkadresse. Starte den Deploy.
+3. Setze die Domain des Services auf deine HTTPS-Adresse mit dem internen Port aus `PORT`, beispielsweise `https://service.example.com:8080` bei der Standardeinstellung. `PUBLIC_URL` bleibt dabei die öffentliche URL ohne internen Port (`https://service.example.com`).
+4. Sorge dafür, dass der Zieldienst aus dem Container erreichbar ist, etwa über ein gemeinsames Docker-Netzwerk oder eine interne Netzwerkadresse.
+5. Setze `TRUSTED_PROXIES` auf die IP des Coolify-Proxys, wenn jeder Besucher sein eigenes Anmeldelimit erhalten soll (siehe unten). Starte den Deploy.
 
-Die Compose-Datei verwendet `ruepp/pwbouncer:latest`, zieht bei Deployments das aktuelle Image und bindet keinen Host-Port. Der Container läuft mit einem schreibgeschützten Root-Dateisystem und ohne Volumes. Coolify übernimmt HTTPS und das Routing zum internen Port 8080.
+Die Compose-Datei verwendet `ruepp/pwbouncer:latest`, zieht bei Deployments das aktuelle Image und bindet keinen Host-Port. Der Container läuft mit einem schreibgeschützten Root-Dateisystem und ohne Volumes. Coolify übernimmt HTTPS und das Routing zum über `PORT` konfigurierten internen Port (Standard 8080).
 
 Außerhalb von Coolify kannst du `cp .env.example .env` ausführen, die Werte anpassen und `docker compose up -d` starten. Ein eigener Reverse Proxy muss den Dienst über das Docker-Netzwerk erreichen können.
 
@@ -50,10 +51,28 @@ Beim einzelnen Eingabefeld in Coolify füge das JSON-Array ohne die äußeren ei
 | TITLE_IMAGE | leer | HTTPS-Bild-URL oder PNG/JPEG/WebP-Data-URL |
 | SESSION_TTL | 720h | Gültigkeit ab Anmeldung (Go-Duration) |
 | SESSION_SECRET | zufällig | Mindestens 32 Bytes, für Sitzungen über Neustarts hinweg. Erzeugen mit `openssl rand -hex 32` |
-| PORT | 8080 | Listen-Port, in Compose fest auf 8080 gesetzt |
+| PORT | 8080 | Interner Listen-Port des Containers, einschließlich Compose-Expose und Healthcheck |
 | LANGUAGE | auto | auto, de, en |
+| TRUSTED_PROXIES | leer | Kommagetrennte IP-Adressen oder CIDR-Bereiche vertrauenswürdiger Reverse Proxies |
+| UPSTREAM_HEADER_TIMEOUT | 30s | Maximale Wartezeit auf Antwortheader des Zieldienstes nach Übermittlung der Anfrage |
 
-Änderungen an der Hash-Liste invalidieren bestehende Sitzungen. Die Anmeldung begrenzt Versuche containerweit auf zehn sofortige Versuche und anschließend einen Versuch pro sechs Sekunden. HTTPS setzt sichere Cookies. HTTP ist für lokale Tests vorgesehen. Der Upstream sollte seine öffentliche URL kennen, insbesondere wenn er absolute Links erzeugt. WebSockets und Streaming werden unterstützt. Der Pfad `/_pwbouncer/` ist reserviert, `/_pwbouncer/healthz` liefert einen lokalen Healthcheck.
+Änderungen an der Hash-Liste, `SESSION_TTL`, `PUBLIC_URL` oder `SESSION_SECRET` invalidieren bestehende Sitzungen. Nach dem Update auf die neue Sitzungsvalidierung müssen sich Besucher einmal erneut anmelden. HTTPS setzt sichere Cookies. HTTP ist für lokale Tests vorgesehen. Der Upstream sollte seine öffentliche URL kennen, insbesondere wenn er absolute Links erzeugt. WebSockets, Streaming und Uploads werden bis zum Ablauf der Sitzung unterstützt. Geschützte Antworten erhalten `Cache-Control: private, no-store`.
+
+### Vertrauenswürdige Proxies und Anmeldelimit
+
+Hinter Coolify oder einem anderen Reverse Proxy wird die Client-IP standardmäßig über die unmittelbare TCP-Verbindung ermittelt. Um die tatsächliche IP des Besuchers für das Anmeldelimit zu verwenden, trage die IP-Adressen der vertrauenswürdigen Proxy-Container in `TRUSTED_PROXIES` ein. Die IP des Coolify-Proxys lässt sich auf dem Docker-Host beispielsweise mit folgendem Befehl ermitteln:
+
+```bash
+docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' coolify-proxy
+```
+
+Verwende die Adresse des Proxys auf dem Netzwerk, über das er Pwbouncer erreicht. Alternativ eignen sich CIDR-Bereiche, die ausschließlich vertrauenswürdige Proxies enthalten. Die Proxies müssen die IP ihres unmittelbaren Clients an `X-Forwarded-For` anhängen oder den Header mit dieser IP ersetzen. Wenn die Proxy-IP wechselt, aktualisiere die Konfiguration. Ohne diese Einstellung teilen sich alle Besucher hinter demselben Proxy dessen Anmeldelimit.
+
+Die Anmeldung erlaubt zehn sofortige Passwortversuche je Client-IP (bei IPv6 je /64-Netz) und anschließend einen weiteren alle sechs Sekunden. Containerweit stehen 60 sofortige Versuche und anschließend ein weiterer pro Sekunde zur Verfügung. Maximal vier Passwortprüfungen laufen gleichzeitig. Das Login-Formular muss innerhalb von zehn Sekunden übertragen werden. Der Upstream hat standardmäßig 30 Sekunden Zeit für die HTTP-Antwortheader nach vollständiger Übermittlung der Anfrage. Diese Wartezeit kann mit `UPSTREAM_HEADER_TIMEOUT` erhöht werden.
+
+### Abmelden
+
+Rufe `/_pwbouncer/logout` auf und bestätige die Abmeldung. Dadurch wird das Sitzungscookie im Browser gelöscht. Die signierten Cookies sind zustandslos. Eine bereits kopierte Sitzung bleibt bis zum Ablauf oder einer Änderung der Sitzungskonfiguration gültig. Der Pfad `/_pwbouncer/` ist für Pwbouncer reserviert, `/_pwbouncer/healthz` liefert einen lokalen Healthcheck.
 
 ## Entwicklung
 
@@ -61,4 +80,4 @@ Beim einzelnen Eingabefeld in Coolify füge das JSON-Array ohne die äußeren ei
 
 ## Jenkins
 
-Die Pipeline baut und testet nativ auf den Jenkins-Agents `docker` (AMD64) und `oracle_docker` (ARM64). Erst nach beiden erfolgreichen Builds veröffentlicht sie ein gemeinsames Multiarch-Manifest auf `ruepp/pwbouncer`. `main` und `master` erhalten das Datum als Tag und `latest`; andere Branches erhalten `<branch>-<datum>`. Die vorhandenen Jenkins-Einstellungen `DOCKER_USERNAME`, Credential `DOCKER_API_PASSWORD` und `DISCORD_WEBHOOK` werden weiterverwendet. JUnit-Berichte werden pro Architektur archiviert. Die Basisimages `golang:1-alpine` und `alpine:3` verwenden bewegliche Hauptversions-Tags. URLTrigger prüft ihre Digests alle 5 Minuten und startet bei Änderungen einen neuen Build.
+Die Pipeline baut und testet nativ auf den Jenkins-Agents `docker` (AMD64) und `oracle_docker` (ARM64). Erst nach beiden erfolgreichen Builds veröffentlicht sie ein gemeinsames Multiarch-Manifest auf `ruepp/pwbouncer`. `main` und `master` erhalten das Datum als Tag und `latest`; andere Branches erhalten `<branch>-<datum>`. Die vorhandenen Jenkins-Einstellungen `DOCKER_USERNAME`, Credential `DOCKER_API_PASSWORD` und `DISCORD_WEBHOOK` werden weiterverwendet. Docker-Hub-Zugangsdaten werden je Build-Schritt in einer temporären Docker-Konfiguration außerhalb des Workspace gehalten und beim Beenden entfernt. JUnit-Berichte werden pro Architektur archiviert. Die Basisimages `golang:1-alpine` und `alpine:3` verwenden bewegliche Hauptversions-Tags. URLTrigger prüft ihre Digests alle 5 Minuten und startet bei Änderungen einen neuen Build.

@@ -52,7 +52,7 @@ def buildImage(String arch, String platform) {
             // Bound here rather than in the pipeline's environment block, which would export the
             // registry password into every sh step on every agent — the cleanup and the test suite
             // included, neither of which log in. This is the only step in this function that does:
-            // start.sh calls scripts/docker_initialize.sh.
+            // start.sh sources scripts/docker_credentials.sh.
             withCredentials([string(credentialsId: 'DOCKER_API_PASSWORD',
                                     variable: 'DOCKER_API_PASSWORD')]) {
                 sh './scripts/start.sh'
@@ -83,7 +83,6 @@ pipeline {
 
     environment {
         IMAGE_FULLNAME = 'ruepp/pwbouncer'
-        BUILDX_BUILDER_NAME = "pwbouncer-${BUILD_NUMBER}"
 
         // Every agent builds its own architecture and nothing else. 'host' is what tells
         // scripts/docker_platforms.sh to skip the QEMU registration: with a machine per platform
@@ -135,6 +134,7 @@ pipeline {
                 checkoutRepo()
                 script {
                     env.DATESTAMP = sh(script: 'date +%Y%m%d', returnStdout: true).trim()
+                    env.BUILDX_BUILDER_NAME = 'pwbouncer-' + sh(script: 'printf "%s" "$BUILD_TAG" | sha256sum | cut -c1-24', returnStdout: true).trim()
                 }
                 echo "Tag base for this build: ${env.DATESTAMP}"
             }

@@ -14,6 +14,9 @@ echo "Starting build workflow"
 # shellcheck source=scripts/docker_tags.sh
 . "${ROOT}/scripts/docker_tags.sh"
 
+# shellcheck source=scripts/docker_credentials.sh
+. "${ROOT}/scripts/docker_credentials.sh"
+
 "${ROOT}/scripts/docker_initialize.sh"
 
 # Run the suite first and export the JUnit report, so Jenkins has something to publish even when
