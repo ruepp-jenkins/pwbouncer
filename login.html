@@ -1,12 +1,38 @@
 <!doctype html>
-<html lang="{{.Lang}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>{{.Title}}</title>
+<html lang="{{.Text.Code}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>{{.Title}}</title>
 <script>const h=new Date().getHours();if(h>=20||h<7||matchMedia('(prefers-color-scheme: dark)').matches)document.documentElement.classList.add('dark');</script>
 <style>
-:root{color-scheme:light;--bg:#f4f4ef;--card:#fff;--text:#222a25;--muted:#69746e;--line:#d8dfd8;--accent:#245d48;--button:#fff;--error:#a62929;--shadow:#263b2510} .dark{color-scheme:dark;--bg:#151b18;--card:#202923;--text:#edf1eb;--muted:#a9b8ae;--line:#435148;--accent:#a9d8bd;--button:#15251d;--error:#f6a4a4;--shadow:#0003}*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}main{width:min(100%,420px);background:var(--card);border:1px solid var(--line);border-radius:24px;padding:36px;box-shadow:0 12px 48px var(--shadow)}.mark{width:48px;height:48px;display:grid;place-items:center;background:var(--bg);border-radius:14px;color:var(--accent);margin-bottom:24px}.brand{max-width:100%;max-height:120px;object-fit:contain;margin-bottom:24px}h1{font-size:28px;line-height:1.2;letter-spacing:-.04em;margin:0 0 12px;overflow-wrap:anywhere}p{color:var(--muted);margin:0 0 28px}label{display:block;font-size:14px;font-weight:600;margin-bottom:8px}.field{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}.field:focus-within{outline:2px solid var(--accent);outline-offset:2px}input{min-width:0;width:100%;font:inherit;padding:13px;border:0;background:transparent;color:inherit;outline:none}button{font:inherit;cursor:pointer}.toggle{background:transparent;color:var(--muted);border:0;padding:0 12px;font-size:13px}.submit{width:100%;border:0;border-radius:10px;background:var(--accent);color:var(--button);font-weight:650;padding:13px;margin-top:20px}.submit:hover{filter:brightness(.93)}button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.error{color:var(--error);font-size:14px;margin:12px 0 0}@media(max-width:450px){main{padding:26px}}
+:root{color-scheme:light;--bg:#f4f4ef;--card:#fff;--text:#222a25;--muted:#69746e;--line:#d8dfd8;--accent:#245d48;--button:#fff;--error:#a62929;--shadow:#263b2510} .dark{color-scheme:dark;--bg:#151b18;--card:#202923;--text:#edf1eb;--muted:#a9b8ae;--line:#435148;--accent:#a9d8bd;--button:#15251d;--error:#f6a4a4;--shadow:#0003}*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}main{width:min(100%,420px);background:var(--card);border:1px solid var(--line);border-radius:24px;padding:36px;box-shadow:0 12px 48px var(--shadow)}.mark{flex:none;width:48px;height:48px;display:grid;place-items:center;background:var(--bg);border-radius:14px;color:var(--accent)}.brand{max-width:100%;max-height:120px;object-fit:contain;min-width:0;flex:0 1 auto}h1{font-size:28px;line-height:1.2;letter-spacing:-.04em;margin:0 0 12px;overflow-wrap:anywhere}p{color:var(--muted);margin:0 0 28px}label{display:block;font-size:14px;font-weight:600;margin-bottom:8px}.field{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}.field:focus-within{outline:2px solid var(--accent);outline-offset:2px}input{min-width:0;width:100%;font:inherit;padding:13px;border:0;background:transparent;color:inherit;outline:none}button{font:inherit;cursor:pointer}.toggle{background:transparent;color:var(--muted);border:0;padding:0 12px;font-size:13px}.submit{width:100%;border:0;border-radius:10px;background:var(--accent);color:var(--button);font-weight:650;padding:13px;margin-top:20px}.submit:hover{filter:brightness(.93)}button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.error{color:var(--error);font-size:14px;margin:12px 0 0}.card-header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:24px}.language-switch{display:flex;flex:none;gap:2px;border:1px solid var(--line);border-radius:8px;padding:3px}.language-switch button{font-size:12px;font-weight:600;line-height:1.5;color:var(--muted);background:transparent;border:0;border-radius:5px;padding:5px 8px}.language-switch button[aria-current="true"]{background:var(--bg);color:var(--accent)}.language-switch button:hover{color:var(--accent)}@media(max-width:450px){main{padding:26px}}
 </style></head><body><main>
-{{if .Image}}<img class="brand" src="{{.Image}}" alt="">{{else}}<div class="mark" aria-hidden="true">&#128274;</div>{{end}}
-<h1>{{.Title}}</h1>{{if .Logout}}<p>{{if eq .Lang "de"}}Möchtest du dich abmelden?{{else}}Do you want to sign out?{{end}}</p><form method="post" action="/_pwbouncer/logout"><button class="submit" type="submit">{{if eq .Lang "de"}}Abmelden{{else}}Sign out{{end}}</button></form>{{else}}<p>{{if eq .Lang "de"}}Gib das Passwort ein, um fortzufahren.{{else}}Enter the password to continue.{{end}}</p>
-<form method="post" action="/_pwbouncer/login"><input type="hidden" name="next" value="{{.Next}}"><label for="password">{{if eq .Lang "de"}}Passwort{{else}}Password{{end}}</label><div class="field"><input type="password" name="password" id="password" required autocomplete="current-password" autofocus><button class="toggle" type="button" id="toggle" aria-pressed="false">{{if eq .Lang "de"}}Anzeigen{{else}}Show{{end}}</button></div>
-{{if .Problem}}<p class="error" role="alert">{{if eq .Problem "rate"}}{{if eq .Lang "de"}}Bitte warte einen Moment.{{else}}Please wait a moment.{{end}}{{else}}{{if eq .Lang "de"}}Das Passwort ist nicht korrekt.{{else}}The password is incorrect.{{end}}{{end}}</p>{{end}}
-<button class="submit" type="submit">{{if eq .Lang "de"}}Weiter{{else}}Continue{{end}} &rarr;</button></form>{{end}}</main>
-{{if not .Logout}}<script>const b=document.getElementById('toggle'),p=document.getElementById('password');b.addEventListener('click',()=>{const show=p.type==='password';p.type=show?'text':'password';b.setAttribute('aria-pressed',String(show));b.textContent=show?{{if eq .Lang "de"}}'Verbergen'{{else}}'Hide'{{end}}:{{if eq .Lang "de"}}'Anzeigen'{{else}}'Show'{{end}};});</script>{{end}}</body></html>
+<div class="card-header">
+  {{if .Image}}<img class="brand" src="{{.Image}}" alt="">{{else}}<div class="mark" aria-hidden="true">&#128274;</div>{{end}}
+  <form class="language-switch" method="post" action="/_pwbouncer/language" aria-label="{{.Text.LanguageLabel}}">
+    <input type="hidden" name="next" value="{{.Next}}">
+    <button type="submit" name="language" value="de" lang="de" aria-label="Deutsch" {{if eq .Text.Code "de"}}aria-current="true"{{end}}>DE</button>
+    <button type="submit" name="language" value="en" lang="en" aria-label="English" {{if eq .Text.Code "en"}}aria-current="true"{{end}}>EN</button>
+  </form>
+</div>
+<h1>{{.Title}}</h1>
+{{if .Logout}}
+  <p>{{.Text.LogoutPrompt}}</p>
+  <form method="post" action="/_pwbouncer/logout"><button class="submit" type="submit">{{.Text.Logout}}</button></form>
+{{else}}
+  <p>{{.Text.LoginPrompt}}</p>
+  <form method="post" action="/_pwbouncer/login">
+    <input type="hidden" name="next" value="{{.Next}}">
+    <label for="password">{{.Text.PasswordLabel}}</label>
+    <div class="field">
+      <input type="password" name="password" id="password" required autocomplete="current-password" autofocus>
+      <button class="toggle" type="button" id="toggle" aria-pressed="false">{{.Text.Show}}</button>
+    </div>
+    {{if .Problem}}<p class="error" role="alert">{{.Problem}}</p>{{end}}
+    <button class="submit" type="submit">{{.Text.Continue}} &rarr;</button>
+  </form>
+{{end}}
+</main>
+{{if not .Logout}}<script>
+const b=document.getElementById('toggle'),p=document.getElementById('password');
+const showLabel={{.Text.Show}},hideLabel={{.Text.Hide}};
+b.addEventListener('click',()=>{const show=p.type==='password';p.type=show?'text':'password';b.setAttribute('aria-pressed',String(show));b.textContent=show?hideLabel:showLabel;});
+</script>{{end}}
+</body></html>

@@ -1,13 +1,17 @@
 # Repository Guidelines
 
+## Project Language
+
+Use English for repository documentation, identifiers, code comments, configuration examples, test descriptions, build messages, commits, and pull requests, regardless of the prompt language. Localized UI strings and locale-specific test data follow their intended language.
+
 ## Project Structure & Module Organization
 
 Pwbouncer is a Go 1.25+ password-protected reverse proxy with an embedded HTML login page. The root Go module uses the standard library for application code.
 
 - `main.go` handles environment configuration, sessions, authentication routes, and proxying.
-- `passwords.go` implements password hashing and verification. `network.go` handles trusted proxies, rate limits, and connection deadlines.
+- `passwords.go` implements password hashing and verification. `network.go` handles trusted proxies, rate limits, and connection deadlines. `language.go` defines localized interface text and language selection.
 - `login.html` contains the embedded, bilingual login and logout interface. Screenshots live in `docs/screenshots/`.
-- `main_test.go` and `security_test.go` contain functional and security regression tests.
+- `main_test.go`, `security_test.go`, and `language_test.go` contain functional, security, and localization regression tests.
 - `Dockerfile`, `compose.yml`, `Jenkinsfile`, and `scripts/` define container builds, deployment, and native AMD64/ARM64 publishing.
 
 ## Build, Test, and Development Commands

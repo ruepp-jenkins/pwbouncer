@@ -66,6 +66,7 @@ func TestProtectedResponseAndForwarding(t *testing.T) {
 		w.Header().Set("Surrogate-Control", "max-age=3600")
 		w.Header().Set("Expires", "Wed, 01 Jan 2030 00:00:00 GMT")
 		w.Header().Add("Set-Cookie", "__Host-pwbouncer=fake; Path=/; Secure")
+		w.Header().Add("Set-Cookie", "__Host-pwbouncer-language=de; Path=/; Secure")
 		w.Header().Add("Set-Cookie", "app=ok; Path=/")
 		fmt.Fprint(w, "private")
 	}))
@@ -75,6 +76,7 @@ func TestProtectedResponseAndForwarding(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/private", nil)
 	r.RemoteAddr = "203.0.113.7:1234"
 	r.AddCookie(testSession(t, c))
+	r.AddCookie(&http.Cookie{Name: c.languageCookieName(), Value: "de"})
 	r.AddCookie(&http.Cookie{Name: "app", Value: "ok"})
 	for _, name := range []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-Port", "X-Real-IP", "X-Original-URL", "X-Rewrite-URL", "Forwarded", "CF-Connecting-IP", "X-Forwarded-Prefix"} {
 		r.Header.Set(name, "attacker")
@@ -402,9 +404,11 @@ func TestAuthenticatedUploadAndUpstreamTimeout(t *testing.T) {
 	}
 	r = httptest.NewRequest(http.MethodGet, "/slow", nil)
 	r.AddCookie(cookie)
+	r.AddCookie(&http.Cookie{Name: c.languageCookieName(), Value: "de"})
+	r.Header.Set("Accept-Language", "en")
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, r)
-	if w.Code != http.StatusBadGateway || w.Header().Get("Cache-Control") != protectedCacheControl {
+	if w.Code != http.StatusBadGateway || w.Header().Get("Cache-Control") != protectedCacheControl || w.Header().Get("Content-Language") != "de" || !strings.Contains(w.Body.String(), "Zieldienst nicht erreichbar") {
 		t.Fatal("upstream timeout failed", w.Code, w.Header())
 	}
 }

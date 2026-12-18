@@ -1,83 +1,89 @@
 # Pwbouncer
 
-Kleiner Passwort-Reverse-Proxy für private Webdienste. Ein Container, keine Datenbank.
+A small password-protected reverse proxy for private web services. One container, no database.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/login-dark.png">
-  <img alt="Pwbouncer Anmeldeseite mit Passwortfeld und Weiter-Button" src="docs/screenshots/login-light.png">
+  <img alt="Pwbouncer login page with a password field and Continue button" src="docs/screenshots/login-light.png">
 </picture>
 
-[Light Mode](docs/screenshots/login-light.png) · [Dark Mode](docs/screenshots/login-dark.png)
+[Light Mode (German)](docs/screenshots/login-light.png) · [Dark Mode (English)](docs/screenshots/login-dark.png)
 
-## Deployment mit Coolify
+## Deployment with Coolify
 
-1. Erstelle einen Service vom Typ Docker Compose Empty und füge den Inhalt von `compose.yml` ein. Alternativ verwende das Git-Repository mit der Compose-Datei.
-2. Übertrage die Variablen aus `.env.example` in die Environment Variables von Coolify. Setze `PASSWORD_HASHES`, `UPSTREAM_URL` und `PUBLIC_URL` auf deine eigenen Werte.
-3. Setze die Domain des Services auf deine HTTPS-Adresse mit dem internen Port aus `PORT`, beispielsweise `https://service.example.com:8080` bei der Standardeinstellung. `PUBLIC_URL` bleibt dabei die öffentliche URL ohne internen Port (`https://service.example.com`).
-4. Sorge dafür, dass der Zieldienst aus dem Container erreichbar ist, etwa über ein gemeinsames Docker-Netzwerk oder eine interne Netzwerkadresse.
-5. Setze `TRUSTED_PROXIES` auf die IP des Coolify-Proxys, wenn jeder Besucher sein eigenes Anmeldelimit erhalten soll (siehe unten). Starte den Deploy.
+1. Create a Docker Compose Empty service and paste the contents of `compose.yml`. You can also use the Git repository with its Compose file.
+2. Copy the variables from `.env.example` into Coolify's environment variables. Set `PASSWORD_HASHES`, `UPSTREAM_URL`, and `PUBLIC_URL` to your own values.
+3. Set the service domain to your HTTPS address with the internal port specified by `PORT`, for example `https://service.example.com:8080` with the default settings. Set `PUBLIC_URL` to the public URL without the internal port (`https://service.example.com`).
+4. Ensure the upstream service is reachable from the container, for example through a shared Docker network or an internal network address.
+5. Set `TRUSTED_PROXIES` to the Coolify proxy's IP address if each visitor should have an individual login rate limit (see below). Start the deployment.
 
-Die Compose-Datei verwendet `ruepp/pwbouncer:latest`, zieht bei Deployments das aktuelle Image und bindet keinen Host-Port. Der Container läuft mit einem schreibgeschützten Root-Dateisystem und ohne Volumes. Coolify übernimmt HTTPS und das Routing zum über `PORT` konfigurierten internen Port (Standard 8080).
+The Compose file uses `ruepp/pwbouncer:latest`, pulls the current image during deployments, and publishes no host port. The container runs with a read-only root filesystem and no volumes. Coolify handles HTTPS and routes traffic to the internal port configured through `PORT` (8080 by default).
 
-Außerhalb von Coolify kannst du `cp .env.example .env` ausführen, die Werte anpassen und `docker compose up -d` starten. Ein eigener Reverse Proxy muss den Dienst über das Docker-Netzwerk erreichen können.
+Outside Coolify, run `cp .env.example .env`, edit the values, and start the service with `docker compose up -d`. Your reverse proxy must be able to reach the service through the Docker network.
 
-## Passwort-Hashes erzeugen
+## Generate password hashes
 
-Pwbouncer verwendet PBKDF2-HMAC-SHA256 mit 600.000 Iterationen und einem zufälligen Salt je Passwort. Für jedes gültige Passwort führe in Bash folgendes aus (das Passwort wird verdeckt eingelesen):
+Pwbouncer uses PBKDF2-HMAC-SHA256 with 600,000 iterations and a random salt for each password. For each valid password, run the following Bash commands. Password input is hidden.
 
 ```bash
-read -r -s -p 'Passwort: ' pwbouncer_password
+read -r -s -p 'Password: ' pwbouncer_password
 printf '\n'
 printf '%s' "$pwbouncer_password" | docker run --rm -i --read-only ruepp/pwbouncer:latest hash-password
 unset pwbouncer_password
 ```
 
-Kopiere den ausgegebenen Hash. Wiederhole die Schritte für weitere Passwörter. Sobald das neue Image veröffentlicht ist, funktioniert der obige Befehl auch direkt auf dem Coolify-Host. Für einen lokalen Entwicklungsbuild kannst du stattdessen `pwbouncer:local` verwenden oder den Hash über `go run . hash-password` mit derselben Standardeingabe erzeugen.
+Copy the generated hash and repeat these steps for additional passwords. Once the image is published, the command also works directly on the Coolify host. For a local development build, use `pwbouncer:local` instead, or generate the hash with `go run . hash-password` using the same standard input.
 
-Trage alle vollständigen Hashes als JSON-Array in `PASSWORD_HASHES` ein. Die folgenden Werte sind Platzhalter.
+Enter all complete hashes as a JSON array in `PASSWORD_HASHES`. The following values are placeholders.
 
 ```dotenv
 PASSWORD_HASHES='["pbkdf2-sha256:600000:<salt1>:<hash1>","pbkdf2-sha256:600000:<salt2>:<hash2>"]'
 ```
 
-Beim einzelnen Eingabefeld in Coolify füge das JSON-Array ohne die äußeren einfachen Anführungszeichen ein. Die Hashes enthalten keine Dollarzeichen und benötigen daher kein Compose-Escaping. Beim Wechsel von einer älteren Installation ersetze `PASSWORDS` durch `PASSWORD_HASHES` und generiere die Hashes neu. Bestehende Sitzungen verlieren dadurch ihre Gültigkeit.
+In Coolify's individual environment variable field, enter the JSON array without the surrounding single quotes. The hashes contain no dollar signs and require no Compose escaping. When migrating from an older installation, replace `PASSWORDS` with `PASSWORD_HASHES` and generate new hashes. Existing sessions will become invalid.
 
-| Variable | Standard | Bedeutung |
+| Variable | Default | Description |
 |---|---|---|
-| PASSWORD_HASHES | Pflicht | JSON-Array mit generierten Passwort-Hashes |
-| UPSTREAM_URL | Pflicht | HTTP(S)-Origin des internen Dienstes |
-| PUBLIC_URL | Pflicht | Öffentliche HTTP(S)-Origin einschließlich Port, falls nötig |
-| TITLE | Geschützter Bereich | Titel |
-| TITLE_IMAGE | leer | HTTPS-Bild-URL oder PNG/JPEG/WebP-Data-URL |
-| SESSION_TTL | 720h | Gültigkeit ab Anmeldung (Go-Duration) |
-| SESSION_SECRET | zufällig | Mindestens 32 Bytes, für Sitzungen über Neustarts hinweg. Erzeugen mit `openssl rand -hex 32` |
-| PORT | 8080 | Interner Listen-Port des Containers, einschließlich Compose-Expose und Healthcheck |
-| LANGUAGE | auto | auto, de, en |
-| TRUSTED_PROXIES | leer | Kommagetrennte IP-Adressen oder CIDR-Bereiche vertrauenswürdiger Reverse Proxies |
-| UPSTREAM_HEADER_TIMEOUT | 30s | Maximale Wartezeit auf Antwortheader des Zieldienstes nach Übermittlung der Anfrage |
+| PASSWORD_HASHES | Required | JSON array of generated password hashes |
+| UPSTREAM_URL | Required | HTTP(S) origin of the internal service |
+| PUBLIC_URL | Required | Public HTTP(S) origin, including port when needed |
+| TITLE | Automatic | Optional custom title (otherwise the localized default title) |
+| TITLE_IMAGE | Empty | HTTPS image URL or PNG/JPEG/WebP data URL |
+| SESSION_TTL | 720h | Session lifetime after login (Go duration) |
+| SESSION_SECRET | Random | At least 32 bytes, for sessions that survive restarts. Generate with `openssl rand -hex 32` |
+| PORT | 8080 | Internal container listening port, including Compose exposure and health check |
+| LANGUAGE | auto | Default language (`auto`, `de`, or `en`) |
+| TRUSTED_PROXIES | Empty | Comma-separated IP addresses or CIDR ranges of trusted reverse proxies |
+| UPSTREAM_HEADER_TIMEOUT | 30s | Maximum time to wait for upstream response headers after sending the request |
 
-Änderungen an der Hash-Liste, `SESSION_TTL`, `PUBLIC_URL` oder `SESSION_SECRET` invalidieren bestehende Sitzungen. Nach dem Update auf die neue Sitzungsvalidierung müssen sich Besucher einmal erneut anmelden. HTTPS setzt sichere Cookies. HTTP ist für lokale Tests vorgesehen. Der Upstream sollte seine öffentliche URL kennen, insbesondere wenn er absolute Links erzeugt. WebSockets, Streaming und Uploads werden bis zum Ablauf der Sitzung unterstützt. Geschützte Antworten erhalten `Cache-Control: private, no-store`.
+Changes to the hash list, `SESSION_TTL`, `PUBLIC_URL`, or `SESSION_SECRET` invalidate existing sessions. Visitors must sign in again after upgrading to the new session validation scheme. HTTPS enables secure cookies. HTTP is intended for local testing. The upstream should know its public URL, particularly if it generates absolute links. WebSockets, streaming, and uploads are supported until the session expires. Protected responses use `Cache-Control: private, no-store`.
 
-### Vertrauenswürdige Proxies und Anmeldelimit
+### Language
 
-Hinter Coolify oder einem anderen Reverse Proxy wird die Client-IP standardmäßig über die unmittelbare TCP-Verbindung ermittelt. Um die tatsächliche IP des Besuchers für das Anmeldelimit zu verwenden, trage die IP-Adressen der vertrauenswürdigen Proxy-Container in `TRUSTED_PROXIES` ein. Die IP des Coolify-Proxys lässt sich auf dem Docker-Host beispielsweise mit folgendem Befehl ermitteln:
+Pwbouncer supports German and English. With `LANGUAGE=auto`, the application selects the preferred supported language from the browser settings. English is the fallback when no supported language is available. Administrators can set the default with `LANGUAGE=de` or `LANGUAGE=en`. Visitors can switch between languages using **DE / EN** on the login and logout pages. Their choice is stored in a separate cookie for one year and takes precedence over the default. An empty `TITLE` uses the localized default title. A custom title is displayed exactly as configured in both languages.
+
+### Trusted proxies and login rate limits
+
+Behind Coolify or another reverse proxy, the client IP is determined from the immediate TCP connection by default. To use the visitor's actual IP for login rate limiting, enter the IP addresses of trusted proxy containers in `TRUSTED_PROXIES`. For example, on the Docker host you can obtain the IP address of the Coolify proxy with the following command:
 
 ```bash
 docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' coolify-proxy
 ```
 
-Verwende die Adresse des Proxys auf dem Netzwerk, über das er Pwbouncer erreicht. Alternativ eignen sich CIDR-Bereiche, die ausschließlich vertrauenswürdige Proxies enthalten. Die Proxies müssen die IP ihres unmittelbaren Clients an `X-Forwarded-For` anhängen oder den Header mit dieser IP ersetzen. Wenn die Proxy-IP wechselt, aktualisiere die Konfiguration. Ohne diese Einstellung teilen sich alle Besucher hinter demselben Proxy dessen Anmeldelimit.
+Use the proxy's address on the network through which it reaches Pwbouncer. CIDR ranges containing only trusted proxies are also supported. Proxies must append their immediate client's IP to `X-Forwarded-For` or replace the header with that IP. Update the configuration if a proxy IP changes. Without this setting, all visitors behind the same proxy share its login rate limit.
 
-Die Anmeldung erlaubt zehn sofortige Passwortversuche je Client-IP (bei IPv6 je /64-Netz) und anschließend einen weiteren alle sechs Sekunden. Containerweit stehen 60 sofortige Versuche und anschließend ein weiterer pro Sekunde zur Verfügung. Maximal vier Passwortprüfungen laufen gleichzeitig. Das Login-Formular muss innerhalb von zehn Sekunden übertragen werden. Der Upstream hat standardmäßig 30 Sekunden Zeit für die HTTP-Antwortheader nach vollständiger Übermittlung der Anfrage. Diese Wartezeit kann mit `UPSTREAM_HEADER_TIMEOUT` erhöht werden.
+The login endpoint allows ten immediate password attempts per client IP (per /64 subnet for IPv6), followed by one additional attempt every six seconds. The container-wide limit allows 60 immediate attempts, followed by one additional attempt per second. Up to four password checks run concurrently. The login form must be submitted within ten seconds. By default, the upstream has 30 seconds to send HTTP response headers after the full request has been transmitted. Increase this waiting time with `UPSTREAM_HEADER_TIMEOUT` when needed.
 
-### Abmelden
+### Sign out
 
-Rufe `/_pwbouncer/logout` auf und bestätige die Abmeldung. Dadurch wird das Sitzungscookie im Browser gelöscht. Die signierten Cookies sind zustandslos. Eine bereits kopierte Sitzung bleibt bis zum Ablauf oder einer Änderung der Sitzungskonfiguration gültig. Der Pfad `/_pwbouncer/` ist für Pwbouncer reserviert, `/_pwbouncer/healthz` liefert einen lokalen Healthcheck.
+Open `/_pwbouncer/logout` and confirm that you want to sign out. This clears the session cookie in the browser. Signed cookies are stateless. A previously copied session remains valid until it expires or the session configuration changes. The path `/_pwbouncer/` is reserved for Pwbouncer, and `/_pwbouncer/healthz` provides a local health check.
 
-## Entwicklung
+## Development
 
-`go test ./...` und `go build .` mit Go 1.25 oder neuer. Das Dockerfile lässt sich für AMD64 und ARM64 mit Docker Buildx bauen.
+Run `go test ./...` and `go build .` with Go 1.25 or newer. The Dockerfile supports AMD64 and ARM64 builds with Docker Buildx.
 
 ## Jenkins
 
-Die Pipeline baut und testet nativ auf den Jenkins-Agents `docker` (AMD64) und `oracle_docker` (ARM64). Erst nach beiden erfolgreichen Builds veröffentlicht sie ein gemeinsames Multiarch-Manifest auf `ruepp/pwbouncer`. `main` und `master` erhalten das Datum als Tag und `latest`; andere Branches erhalten `<branch>-<datum>`. Die vorhandenen Jenkins-Einstellungen `DOCKER_USERNAME`, Credential `DOCKER_API_PASSWORD` und `DISCORD_WEBHOOK` werden weiterverwendet. Docker-Hub-Zugangsdaten werden je Build-Schritt in einer temporären Docker-Konfiguration außerhalb des Workspace gehalten und beim Beenden entfernt. JUnit-Berichte werden pro Architektur archiviert. Die Basisimages `golang:1-alpine` und `alpine:3` verwenden bewegliche Hauptversions-Tags. URLTrigger prüft ihre Digests alle 5 Minuten und startet bei Änderungen einen neuen Build.
+The pipeline builds and tests natively on the Jenkins agents `docker` (AMD64) and `oracle_docker` (ARM64). After both builds succeed, it publishes a shared multi-architecture manifest to `ruepp/pwbouncer`. The `main` and `master` branches receive a date tag and `latest`. Other branches receive `<branch>-<date>`.
+
+The existing Jenkins settings `DOCKER_USERNAME`, the `DOCKER_API_PASSWORD` credential, and `DISCORD_WEBHOOK` are used. Docker Hub credentials are kept in a temporary Docker configuration outside the workspace for each build step and removed when the step exits. JUnit reports are archived for each architecture. The base images `golang:1-alpine` and `alpine:3` use floating major-version tags. URLTrigger checks their digests every five minutes and starts a new build when they change.

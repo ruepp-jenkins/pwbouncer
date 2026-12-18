@@ -140,11 +140,11 @@ func load() (config, error) {
 	}
 	mac.Write([]byte("pwbouncer/session/v2\x00" + c.ttl.String() + "\x00" + c.public.String()))
 	c.key = mac.Sum(nil)
-	c.title = env("TITLE", "Geschützter Bereich")
+	c.title = os.Getenv("TITLE")
 	c.image = os.Getenv("TITLE_IMAGE")
 	c.language = env("LANGUAGE", "auto")
 	c.port = env("PORT", "8080")
-	if c.language != "auto" && c.language != "de" && c.language != "en" {
+	if _, supported := translations[c.language]; c.language != "auto" && !supported {
 		return c, fmt.Errorf("invalid LANGUAGE")
 	}
 	if p, e := strconv.Atoi(c.port); e != nil || p < 1 || p > 65535 {
@@ -208,11 +208,33 @@ func safeNext(s string) string {
 	}
 	return u.RequestURI()
 }
-func reservedCookie(name string) bool { return name == "pwbouncer" || name == "__Host-pwbouncer" }
+func reservedCookie(name string) bool {
+	switch name {
+	case "pwbouncer", "__Host-pwbouncer", "pwbouncer-language", "__Host-pwbouncer-language":
+		return true
+	default:
+		return false
+	}
+}
 
 func redirect(w http.ResponseWriter, target string) {
 	w.Header().Set("Location", target)
 	w.WriteHeader(http.StatusSeeOther)
+}
+
+func parseLocalForm(w http.ResponseWriter, r *http.Request, text interfaceText) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBodyBytes)
+	if err := r.ParseForm(); err != nil {
+		var timeout net.Error
+		if errors.As(err, &timeout) && timeout.Timeout() {
+			w.Header().Set("Connection", "close")
+			text.writeError(w, text.Timeout, http.StatusRequestTimeout)
+		} else {
+			text.writeError(w, text.InvalidForm, http.StatusBadRequest)
+		}
+		return false
+	}
+	return true
 }
 
 func handler(c config) http.Handler {
@@ -255,27 +277,32 @@ func handler(c config) http.Handler {
 		return nil
 	}, ErrorHandler: func(w http.ResponseWriter, r *http.Request, e error) {
 		w.Header().Set("Cache-Control", protectedCacheControl)
-		http.Error(w, "Upstream unavailable", http.StatusBadGateway)
+		text := c.text(r)
+		text.writeError(w, text.UpstreamUnavailable, http.StatusBadGateway)
 	}}
 	limit := loginLimiter{clients: make(map[netip.Addr]tokenBucket)}
 	passwordChecks := make(chan struct{}, 4)
-	render := func(w http.ResponseWriter, r *http.Request, next, problem string, status int) {
-		lang := c.language
-		if lang == "auto" {
-			lang = "en"
-			if strings.HasPrefix(strings.ToLower(r.Header.Get("Accept-Language")), "de") {
-				lang = "de"
-			}
+	render := func(w http.ResponseWriter, r *http.Request, text interfaceText, next, problem string, status int) {
+		title := c.title
+		if title == "" {
+			title = text.DefaultTitle
+		}
+		logout := r.URL.Path == prefix+"logout"
+		if logout {
+			next = prefix + "logout"
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Language", text.Code)
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-		w.Header().Set("Referrer-Policy", "no-referrer")
+		// Same-origin form submissions must retain their Origin header for CSRF checks.
+		w.Header().Set("Referrer-Policy", "same-origin")
 		w.WriteHeader(status)
 		_ = page.Execute(w, struct {
-			Title, Lang, Next, Problem string
-			Image                      template.URL
-			Logout                     bool
-		}{c.title, lang, next, problem, template.URL(c.image), r.URL.Path == prefix+"logout"})
+			Title, Next, Problem string
+			Text                 interfaceText
+			Image                template.URL
+			Logout               bool
+		}{title, next, problem, text, template.URL(c.image), logout})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rc := http.NewResponseController(w)
@@ -284,21 +311,48 @@ func handler(c config) http.Handler {
 		_ = rc.SetReadDeadline(time.Now().Add(loginReadTimeout))
 		_ = rc.SetWriteDeadline(time.Now().Add(2 * loginReadTimeout))
 		w.Header().Set("Cache-Control", "no-store")
+		text := c.text(r)
 		if r.Method == http.MethodConnect || r.URL.IsAbs() || strings.HasPrefix(r.URL.Path, "//") {
-			http.Error(w, "Invalid request", 400)
+			text.writeError(w, text.InvalidRequest, http.StatusBadRequest)
 			return
 		}
 		if r.URL.Path == prefix+"healthz" && r.Method == "GET" {
 			w.Write([]byte("ok"))
 			return
 		}
+		if r.URL.Path == prefix+"language" {
+			if r.Method != http.MethodPost {
+				w.Header().Set("Allow", "POST")
+				text.writeError(w, text.MethodNotAllowed, http.StatusMethodNotAllowed)
+				return
+			}
+			if r.Header.Get("Origin") != c.public.String() {
+				text.writeError(w, text.InvalidOrigin, http.StatusForbidden)
+				return
+			}
+			if !parseLocalForm(w, r, text) {
+				return
+			}
+			language := r.PostForm.Get("language")
+			if _, supported := translations[language]; !supported {
+				text.writeError(w, text.InvalidLanguage, http.StatusBadRequest)
+				return
+			}
+			c.setLanguageCookie(w, language)
+			next := r.PostForm.Get("next")
+			if next != prefix+"logout" {
+				next = safeNext(next)
+			}
+			redirect(w, next)
+			return
+		}
 		if r.URL.Path == prefix+"logout" {
 			switch r.Method {
 			case http.MethodGet, http.MethodHead:
-				render(w, r, "", "", http.StatusOK)
+				render(w, r, text, "", "", http.StatusOK)
 			case http.MethodPost:
 				if r.Header.Get("Origin") != c.public.String() {
-					http.Error(w, "Invalid origin", http.StatusForbidden)
+					text.writeError(w, text.InvalidOrigin, http.StatusForbidden)
 					return
 				}
 				cookie := c.sessionCookie()
@@ -308,60 +362,51 @@ func handler(c config) http.Handler {
 				redirect(w, "/")
 			default:
 				w.Header().Set("Allow", "GET, HEAD, POST")
-				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				text.writeError(w, text.MethodNotAllowed, http.StatusMethodNotAllowed)
 			}
 			return
 		}
 		if r.URL.Path == prefix+"login" && r.Method == http.MethodPost {
 			if r.Header.Get("Origin") != c.public.String() {
-				http.Error(w, "Invalid origin", http.StatusForbidden)
+				text.writeError(w, text.InvalidOrigin, http.StatusForbidden)
 				return
 			}
-			r.Body = http.MaxBytesReader(w, r.Body, maxLoginBodyBytes)
-			err := r.ParseForm()
-			if err != nil {
-				var timeout net.Error
-				if errors.As(err, &timeout) && timeout.Timeout() {
-					w.Header().Set("Connection", "close")
-					http.Error(w, "Login request timed out", http.StatusRequestTimeout)
-					return
-				}
-				http.Error(w, "Invalid form", http.StatusBadRequest)
+			if !parseLocalForm(w, r, text) {
 				return
 			}
 			next := safeNext(r.PostForm.Get("next"))
 			password := r.PostForm.Get("password")
 			if len(password) == 0 || len(password) > maxPasswordBytes {
-				render(w, r, next, "password", http.StatusUnauthorized)
+				render(w, r, text, next, text.WrongPassword, http.StatusUnauthorized)
 				return
 			}
 			if !limit.allow(c.clientIP(r), time.Now()) {
 				w.Header().Set("Retry-After", "6")
-				render(w, r, next, "rate", http.StatusTooManyRequests)
+				render(w, r, text, next, text.RateLimit, http.StatusTooManyRequests)
 				return
 			}
 			select {
 			case passwordChecks <- struct{}{}:
 			default:
 				w.Header().Set("Retry-After", "1")
-				render(w, r, next, "rate", http.StatusTooManyRequests)
+				render(w, r, text, next, text.RateLimit, http.StatusTooManyRequests)
 				return
 			}
 			matched := verifyPasswords(password, c.passwords)
 			<-passwordChecks
 			if !matched {
-				render(w, r, next, "password", http.StatusUnauthorized)
+				render(w, r, text, next, text.WrongPassword, http.StatusUnauthorized)
 				return
 			}
 			if c.issue(w) != nil {
-				http.Error(w, "Session unavailable", http.StatusInternalServerError)
+				text.writeError(w, text.SessionUnavailable, http.StatusInternalServerError)
 				return
 			}
 			redirect(w, next)
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, prefix) {
-			http.NotFound(w, r)
+			text.writeError(w, text.NotFound, http.StatusNotFound)
 			return
 		}
 		if expiry := c.sessionExpiry(r); !expiry.IsZero() {
@@ -370,14 +415,14 @@ func handler(c config) http.Handler {
 			w.Header().Del("Cache-Control")
 			_ = rc.SetReadDeadline(expiry)
 			_ = rc.SetWriteDeadline(expiry)
-			proxy.ServeHTTP(sessionWriter{ResponseWriter: w, expiry: expiry}, r.WithContext(ctx))
+			proxy.ServeHTTP(sessionWriter{ResponseWriter: w, expiry: expiry}, r.WithContext(context.WithValue(ctx, languageContextKey{}, text)))
 			return
 		}
 		if r.Method == "GET" || r.Method == "HEAD" {
-			render(w, r, safeNext(r.URL.RequestURI()), "", 401)
+			render(w, r, text, safeNext(r.URL.RequestURI()), "", http.StatusUnauthorized)
 			return
 		}
-		http.Error(w, "Authentication required", 401)
+		text.writeError(w, text.AuthenticationRequired, http.StatusUnauthorized)
 	})
 }
 func main() {
